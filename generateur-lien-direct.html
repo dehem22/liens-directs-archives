@@ -165,7 +165,8 @@
     <select id="archiveSelect" onchange="changerArchive()">
         <option value="corse">AD Corse (THOT)</option>
         <option value="nancy">AM Nancy (Forcé HD)</option>
-        <option value="saintetienne">AM Saint-Étienne (Loire)</option>
+        <option value="valenciennes">AM Valenciennes</option>
+        <option value="bourges">AM Bourges</option>
     </select>
 
     <!-- Avertissement THOT -->
@@ -184,8 +185,10 @@
     </details>
 
     <!-- Champ Page / Vue -->
-    <label for="pageInput">N° de la vue désiré :</label>
-    <input type="number" id="pageInput" placeholder="Ex: 12" min="1" oninput="genererLien()">
+    <div id="pageGroup">
+        <label for="pageInput">N° de la vue désiré :</label>
+        <input type="number" id="pageInput" placeholder="Ex: 12" min="1" oninput="genererLien()">
+    </div>
 
     <!-- Boutons d'action -->
     <div class="btn-group">
@@ -240,46 +243,82 @@ const config = {
             <li>Colle-la ci-dessus : le script transforme automatiquement le lien pour forcer l'affichage en Haute Définition (HD).</li>
         </ol>`
     },
-    saintetienne: {
+    valenciennes: {
         label: "URL de requête F12 complète :",
-        placeholder: "Ex: https://archives.saint-etienne.fr/_recherche-images/show/152004/image/62845/0",
+        placeholder: "Ex: https://archives-en-ligne.valenciennes.fr/internet/api/public/ged/cd4fe3d6-d5ce-4fd6-bd43-fe6d967be2ad/191639/2/FRAC059606_1E744_0011.jpg",
         showWarning: false,
         usesF12: true,
-        helpSummary: "Où trouver l'URL de requête exacte avec la touche F12 (Saint-Étienne) ?",
+        helpSummary: "Où trouver l'URL de requête exacte avec la touche F12 (Valenciennes) ?",
         helpHtml: `<ol>
             <li>Ouvre le registre dans la visionneuse, puis appuie sur la touche <strong>F12</strong> (ou <strong>Fn + F12</strong> sur certains portables, voir ci-dessous).</li>
             <li>Clique sur l'onglet <strong>Réseau</strong> (Network), puis filtre par <strong>Image</strong>.</li>
-            <li>Tourne une page et repère l'adresse qui contient <code>/_recherche-images/show/…/image/…/</code> suivie d'un nombre.</li>
-            <li>Copie cette <strong>URL de la requête</strong> et colle-la ci-dessus. Le script ne modifie que le nombre final.</li>
-            <li>Le site numérote ses vues à partir de 0 : le script retire automatiquement 1 au numéro saisi (vue 1 = première page du registre).</li>
+            <li>Tourne une page et repère l'adresse de la forme <code>/internet/api/public/ged/…/FRAC059606_1E744_0011.jpg</code> (nom de fichier terminé par un numéro).</li>
+            <li>Copie cette <strong>URL de la requête</strong> et colle-la ci-dessus. Le script modifie le numéro à la fin du nom de fichier (ici <code>0011</code>) <strong>et</strong> le nombre qui précède <code>/2/</code> (identifiant de l'image, ici <code>191639</code>) : c'est lui que le serveur utilise pour choisir l'image.</li>
+            <li>Le numéro de vue saisi est celui du nom de fichier (vue 70 = <code>…_0070.jpg</code>) ; le calcul est fait à partir de l'adresse collée, qui doit donc rester celle d'une image du <strong>même registre</strong>.</li>
+            <li>Ce lien pointe directement vers le fichier image JPG : il ne contient pas les commandes de navigation de la visionneuse.</li>
         </ol>`
     }
 };
 
+config.bourges = {
+    label: "Lien de l'image désirée (icône chaîne) :",
+    placeholder: "Ex: http://bourgesplus.fr/4DCGI/WEB_RegistreVisuImgAppelExterne/130061_GG9/ILUMP999",
+    showWarning: false,
+    usesF12: false,
+    noPage: true,
+    helpSummary: "Mode d'emploi (AM Bourges)",
+    helpHtml: `<ol>
+        <li>Dans la visionneuse de Bourges, affiche l'image désirée et clique sur l'icône <strong>chaîne</strong> : copie le lien donné (de la forme <code>…/WEB_RegistreVisuImgAppelExterne/130061_GG9/ILUMP999</code>).</li>
+        <li>Colle-le ci-dessus : le script le convertit vers l'adresse qui fonctionne (<code>https://archives.agglo-bourgesplus.fr/…</code>). Aucun numéro de vue n'est à saisir.</li>
+        <li>Le lien pointe directement vers l'image, sans les commandes de navigation de la visionneuse.</li>
+    </ol>`
+};
+
+// Les valeurs à droite doivent être celles des <option> de la liste (corse, nancy, valenciennes, bourges).
 const aliasMap = {
     'corse': 'corse',
     'adcorse': 'corse',
+    'ad_corse': 'corse',
     'nancy': 'nancy',
     'amnancy': 'nancy',
-    'saintetienne': 'saintetienne',
-    'saint-etienne': 'saintetienne',
-    'amsaintetienne': 'saintetienne',
-    'stetienne': 'saintetienne',
-    'loire': 'saintetienne'
+    'am_nancy': 'nancy',
+    'valenciennes': 'valenciennes',
+    'amvalenciennes': 'valenciennes',
+    'am_valenciennes': 'valenciennes',
+    'bourges': 'bourges',
+    'ambourges': 'bourges',
+    'am_bourges': 'bourges',
 };
 
-function initialiserParametresUrl() {
-    const params = new URLSearchParams(window.location.search);
-    let paramArchive = params.get('archive') || params.get('depot') || params.get('ville');
+// Minuscules, sans accents, espaces et tirets remplacés par « _ »
+function normaliser(valeur) {
+    return valeur.trim().toLowerCase()
+        .normalize("NFD").replace(/[̀-ͯ]/g, "")
+        .replace(/[-\s]+/g, "_");
+}
 
-    if (!paramArchive && window.location.hash) {
-        paramArchive = window.location.hash.replace('#', '');
+// Lit le dépôt dans l'adresse. Supporte ?archive=nancy, #dept=nancy, #archive=nancy
+// (et aussi depot=, ville=), ainsi que la valeur seule (#nancy).
+function initialiserParametresUrl() {
+    const brut = window.location.search.substring(1) || window.location.hash.substring(1);
+    let paramArchive = "";
+
+    if (brut.includes("=")) {
+        const params = new URLSearchParams(brut);
+        paramArchive = params.get('archive') || params.get('dept') ||
+                       params.get('depot') || params.get('ville') || "";
+    } else {
+        paramArchive = brut;
     }
 
     if (paramArchive) {
-        const cléNormalisée = paramArchive.toLowerCase().trim();
-        if (aliasMap[cléNormalisée]) {
-            document.getElementById('archiveSelect').value = aliasMap[cléNormalisée];
+        let cle = paramArchive;
+        try { cle = decodeURIComponent(paramArchive); } catch (e) {}
+        cle = normaliser(cle);
+        const select = document.getElementById('archiveSelect');
+        const valeur = aliasMap[cle];
+        if (valeur && Array.from(select.options).some(o => o.value === valeur)) {
+            select.value = valeur;
         }
     }
     changerArchive();
@@ -292,6 +331,7 @@ function changerArchive() {
     document.getElementById('urlLabel').innerText = c.label;
     document.getElementById('urlInput').placeholder = c.placeholder;
     document.getElementById('warningBanner').style.display = c.showWarning ? 'block' : 'none';
+    document.getElementById('pageGroup').style.display = c.noPage ? 'none' : 'block';
     document.getElementById('helpSummary').innerText = c.helpSummary;
     document.getElementById('helpContent').innerHTML = c.helpHtml + (c.usesF12 ? noteF12 : '');
 
@@ -348,18 +388,46 @@ function genererLien() {
         urlFinale = hdUrl.replace(/_\d{3,4}\.jpg$/i, `_${pagePadded}.jpg`);
     }
 
-    else if (archive === 'saintetienne') {
+    else if (archive === 'valenciennes') {
         if (isNaN(pageNum) || pageNum < 1) return;
 
-        // Forme attendue : https://archives.saint-etienne.fr/_recherche-images/show/<id>/image/<id>/<n° de vue, base 0>
-        // Recherche non ancrée : si l'adresse a été collée plusieurs fois ou avec du texte autour, la première occurrence est utilisée
-        const match = rawInput.match(/(https?:\/\/[^\/\s]*saint-etienne\.fr\/_recherche-images\/show\/\d+\/image\/\d+\/)(\d+)/i);
+        // Adresse de la requête image :
+        //   .../internet/api/public/ged/<uuid>/<id image>/<n>/FRAC059606_1E744_0011.jpg
+        // Le serveur identifie l'image par <id image> (le nom de fichier n'est qu'un nom d'affichage).
+        // Dans un même registre, <id image> augmente de 1 à chaque vue (vérifié sur les vues 11,
+        // 70 et 234 : id = 191628 + n° de vue). On calcule donc le nouvel id à partir de l'écart
+        // entre la vue saisie et la vue de l'adresse collée, et on met aussi à jour le nom de fichier.
+        const motif = /(\/ged\/[^\/]+\/)(\d+)(\/[^\/]+\/[^\/]*_)(\d{3,4})(\.jpe?g)(?=$|[?#])/i;
+        const m = rawInput.match(motif);
 
-        if (match) {
-            // Le site numérote les vues à partir de 0 : vue 1 affichée = 0 dans l'adresse
-            urlFinale = `${match[1]}${pageNum - 1}`;
+        if (m) {
+            const idRef = parseInt(m[2], 10);
+            const vueRef = parseInt(m[4], 10);
+            const idCible = idRef + (pageNum - vueRef);
+
+            if (idCible < 1) {
+                errorMsg.innerText = "Numéro de vue trop éloigné de celui de l'adresse collée.";
+                return;
+            }
+
+            const numPagePadded = pageNum.toString().padStart(m[4].length, '0');
+            urlFinale = rawInput.replace(motif, `$1${idCible}$3${numPagePadded}$5`);
         } else {
-            errorMsg.innerText = "Format d'URL Saint-Étienne non reconnu. L'adresse doit ressembler à .../_recherche-images/show/152004/image/62845/0";
+            errorMsg.innerText = "Adresse Valenciennes non reconnue : il faut l'URL de la requête image (touche F12, onglet Réseau), de la forme …/ged/…/<nombre>/2/FRAC059606_1E744_0011.jpg";
+            return;
+        }
+    }
+
+    else if (archive === 'bourges') {
+        // Lien de l'icône chaîne de l'image désirée : on ne corrige que l'adresse
+        // (https + domaine qui fonctionne), l'identifiant de l'image est conservé tel quel.
+        // Simple remplacement de bourgesplus.fr par archives.agglo-bourgesplus.fr (le reste de l'adresse est inchangé).
+        const motifBourges = /^https?:\/\/(?:www\.)?(?:archives\.agglo-)?bourgesplus\.fr/i;
+
+        if (motifBourges.test(rawInput)) {
+            urlFinale = rawInput.replace(motifBourges, 'https://archives.agglo-bourgesplus.fr');
+        } else {
+            errorMsg.innerText = "Lien Bourges non reconnu : il faut le lien de l'icône chaîne, de la forme …/WEB_RegistreVisuImgAppelExterne/130061_GG9/ILUMP999";
             return;
         }
     }
@@ -391,6 +459,9 @@ function reinitialiser() {
 }
 
 window.onload = initialiserParametresUrl;
+
+// Page déjà ouverte dans l'onglet : un changement de # ne recharge pas la page
+window.addEventListener('hashchange', initialiserParametresUrl);
 </script>
 
 </body>
